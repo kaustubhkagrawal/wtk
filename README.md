@@ -1,6 +1,6 @@
 # Worktree Kit (wtk)
 
-`wtk` (Worktree Kit) is a repo-scoped git worktree proxy and manager. From inside a configured git repo, you target a worktree by name and everything after that runs inside the matching worktree.
+`wtk` (Worktree Kit) is a lightweight, local-first, open-source alternative to [Superset](https://superset.sh). It is a repo-scoped git worktree proxy and manager that enables parallel environment isolation for developers and AI coding agents. From inside a configured git repo, you target a worktree by name and run commands inside that matching worktree.
 
 ## Typical Workflow
 
