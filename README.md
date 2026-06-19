@@ -41,6 +41,13 @@ wtk trust --yes
 wtk untrust
 wtk mcp print codex
 ```
+## Installation
+
+You can install `wtk` directly from GitHub using Cargo:
+
+```bash
+cargo install --git https://github.com/kaustubhkagrawal/wtk.git
+```
 
 ## Why Rust
 
