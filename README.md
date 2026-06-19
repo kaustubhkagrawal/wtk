@@ -32,8 +32,8 @@ wtk alpha up --setup
 wtk alpha up --copy --setup
 ```
 
-### 4. Run Proxied Commands
-Run any command inside the context of a target worktree. `wtk` handles routing the commands to the correct path:
+### 4. Run Proxied Commands & Launch Tools
+Run any command or launch configured developer tools inside the context of a target worktree. `wtk` handles routing the commands and setting up the environment:
 ```bash
 # Run a quick check
 wtk alpha git status
@@ -41,18 +41,27 @@ wtk alpha git status
 # Start a development server or long-running task
 wtk alpha pnpm dev
 
+# Open the worktree directory in your configured editor (e.g. cursor, code, zed)
+wtk alpha editor
+
+# Launch your configured AI agent tool (e.g. claude, aider) inside the worktree
+wtk alpha ai
+
 # Run complex shell expressions with pipes and redirection
 wtk alpha shell "pnpm test | tee test.log"
 ```
 
-### 5. Inspect and Reconcile
-Check the status of your worktrees and sync any drift with git:
+### 5. Inspect, Reconcile & Clean Up
+Check the status of your worktrees, sync drift, or automatically clean up merged branches:
 ```bash
 # List all managed worktrees and their state
 wtk list
 
 # Check for unmanaged local worktrees or missing references
 wtk reconcile
+
+# Clean up local worktrees whose branches are already merged into trunk (main/master)
+wtk clean --merged
 
 # Run the interactive Terminal UI (TUI) to visualize and manage worktrees
 wtk ui
@@ -92,6 +101,8 @@ Example:
 worktrees_dir = "../worktrees/<repo-name>"
 trunk = "main"
 branch_prefix = "wtk"
+editor = "cursor"
+ai = "claude"
 setup = ["pnpm install"]
 run = ["pnpm dev -- --port {{ports.web}}"]
 
