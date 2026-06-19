@@ -372,3 +372,16 @@ pub fn branch_status(worktree_path: &Path) -> Result<Option<BranchStatus>> {
 
     Ok(Some(BranchStatus { ahead, behind }))
 }
+
+pub fn is_branch_merged(repo_root: &Path, branch: &str, trunk: &str) -> Result<bool> {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .arg("merge-base")
+        .arg("--is-ancestor")
+        .arg(branch)
+        .arg(trunk)
+        .status()
+        .with_context(|| format!("Failed to check if branch {branch} is merged into {trunk}"))?;
+    Ok(status.success())
+}

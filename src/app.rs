@@ -21,6 +21,7 @@ use crate::git::{
 };
 use crate::runner::{
     run_configured_commands, run_hook_commands, run_shell_command, run_shell_expression,
+    run_interactive_command,
 };
 use crate::tui::run_tui;
 
@@ -49,6 +50,7 @@ Usage:
   wtk doctor [--repo <path>]
   wtk trust [--repo <path>] [--yes]
   wtk untrust [--repo <path>]
+  wtk clean [--repo <path>] [--merged] [--dry-run]
   wtk mcp print <client> [--repo <path>]
 
 Selectors:
@@ -89,6 +91,17 @@ enum ManagementCommand {
     Trust(TrustArgs),
     Untrust(RepoArgs),
     Mcp(McpArgs),
+    Clean(CleanArgs),
+}
+
+#[derive(Args, Debug)]
+struct CleanArgs {
+    #[arg(long)]
+    repo: Option<PathBuf>,
+    #[arg(long)]
+    merged: bool,
+    #[arg(long)]
+    dry_run: bool,
 }
 
 #[derive(Args, Debug)]
@@ -261,6 +274,12 @@ enum ProxyAction {
         args: Vec<String>,
         dry_run: bool,
     },
+    Editor {
+        dry_run: bool,
+    },
+    Ai {
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -327,6 +346,7 @@ pub fn run() -> Result<()> {
         Some(ManagementCommand::Trust(args)) => handle_trust(args),
         Some(ManagementCommand::Untrust(args)) => handle_untrust(args),
         Some(ManagementCommand::Mcp(args)) => handle_mcp(args),
+        Some(ManagementCommand::Clean(args)) => handle_clean(args),
         None => {
             println!("{HELP_TEXT}");
             Ok(())
@@ -355,6 +375,7 @@ fn try_parse_proxy_request(args: &[String]) -> Result<Option<ProxyRequest>> {
         "trust",
         "untrust",
         "mcp",
+        "clean",
         "help",
         "--help",
         "-h",
@@ -473,6 +494,26 @@ fn try_parse_proxy_request(args: &[String]) -> Result<Option<ProxyRequest>> {
                 },
             }
         }
+        "editor" => {
+            let (dry_run, _, _, remainder) = parse_flags(tail, false, false)?;
+            if !remainder.is_empty() {
+                bail!("'editor' does not accept extra arguments.");
+            }
+            ProxyRequest {
+                selector,
+                action: ProxyAction::Editor { dry_run },
+            }
+        }
+        "ai" => {
+            let (dry_run, _, _, remainder) = parse_flags(tail, false, false)?;
+            if !remainder.is_empty() {
+                bail!("'ai' does not accept extra arguments.");
+            }
+            ProxyRequest {
+                selector,
+                action: ProxyAction::Ai { dry_run },
+            }
+        }
         _ => {
             let (dry_run, _, _, remainder) = parse_flags(&args[1..], false, false)?;
             ProxyRequest {
@@ -584,6 +625,8 @@ fn run_proxy(request: ProxyRequest) -> Result<()> {
         ProxyAction::Shell { args, dry_run } => {
             run_exec_argv_action(&context.bundle, &worktrees, &args, dry_run)
         }
+        ProxyAction::Editor { dry_run } => run_editor_action(&context.bundle, &worktrees, dry_run),
+        ProxyAction::Ai { dry_run } => run_ai_action(&context.bundle, &worktrees, dry_run),
     }
 }
 
@@ -699,6 +742,47 @@ fn handle_path(args: PathArgs) -> Result<()> {
 fn handle_prune(args: PruneArgs) -> Result<()> {
     let repo_root = resolve_repo_root(args.repo.as_deref())?;
     println!("{}", prune_worktrees(&repo_root, args.dry_run)?);
+    Ok(())
+}
+
+fn handle_clean(args: CleanArgs) -> Result<()> {
+    let repo_root = resolve_repo_root(args.repo.as_deref())?;
+    let context = load_repo_context(Some(&repo_root))?;
+    let trunk = &context.bundle.trunk;
+
+    let mut cleaned_any = false;
+    for worktree in &context.bundle.worktrees {
+        let is_merged = crate::git::is_branch_merged(&repo_root, &worktree.branch, trunk)?;
+        if args.merged && is_merged {
+            if args.dry_run {
+                println!(
+                    "[dry-run] Would clean worktree '{}' (branch '{}' is merged into '{}')",
+                    worktree.name, worktree.branch, trunk
+                );
+            } else {
+                println!(
+                    "Cleaning worktree '{}' (branch '{}' is merged into '{}')...",
+                    worktree.name, worktree.branch, trunk
+                );
+                run_remove_action(
+                    &context.bundle,
+                    std::slice::from_ref(worktree),
+                    true,
+                    true,
+                    false,
+                )?;
+                remove_worktree_from_config(&repo_root, &worktree.name)?;
+                cleaned_any = true;
+            }
+        }
+    }
+
+    if !args.merged {
+        println!("Please run with --merged to clean worktrees whose branches are merged into '{}'.", trunk);
+    } else if !cleaned_any && !args.dry_run {
+        println!("No merged worktrees found to clean.");
+    }
+
     Ok(())
 }
 
@@ -1402,6 +1486,43 @@ fn run_exec_argv_action(
     run_hook_commands(bundle, worktrees, HookEvent::PreExec, dry_run)?;
     run_shell_command(bundle, worktrees, args, dry_run)?;
     run_hook_commands(bundle, worktrees, HookEvent::PostExec, dry_run)
+}
+
+fn run_editor_action(
+    bundle: &ConfigBundle,
+    worktrees: &[WorktreeConfig],
+    dry_run: bool,
+) -> Result<()> {
+    let editor = bundle
+        .editor
+        .clone()
+        .or_else(|| env::var("WTK_EDITOR").ok())
+        .or_else(|| env::var("EDITOR").ok())
+        .unwrap_or_else(|| "code".to_string());
+
+    for wt in worktrees {
+        println!("[{}] Opening worktree in editor '{}'...", wt.name, editor);
+        run_interactive_command(bundle, wt, &editor, &[wt.path.display().to_string()], dry_run)?;
+    }
+    Ok(())
+}
+
+fn run_ai_action(
+    bundle: &ConfigBundle,
+    worktrees: &[WorktreeConfig],
+    dry_run: bool,
+) -> Result<()> {
+    let ai_tool = bundle
+        .ai
+        .clone()
+        .or_else(|| env::var("WTK_AI").ok())
+        .unwrap_or_else(|| "claude".to_string());
+
+    for wt in worktrees {
+        println!("[{}] Starting AI tool '{}'...", wt.name, ai_tool);
+        run_interactive_command(bundle, wt, &ai_tool, &[], dry_run)?;
+    }
+    Ok(())
 }
 
 fn run_exec_shell_expression_action(

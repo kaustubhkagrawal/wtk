@@ -268,3 +268,34 @@ fn shell_escape(value: &str) -> String {
 
     format!("'{}'", value.replace('\'', r#"'\''"#))
 }
+
+pub fn run_interactive_command(
+    _bundle: &ConfigBundle,
+    worktree: &WorktreeConfig,
+    command_str: &str,
+    args: &[String],
+    dry_run: bool,
+) -> Result<()> {
+    if dry_run {
+        println!("[{}] $ {} {}", worktree.name, command_str, args.join(" "));
+        return Ok(());
+    }
+
+    let mut cmd = Command::new(command_str);
+    cmd.args(args)
+        .current_dir(&worktree.path)
+        .envs(flatten_env(&worktree.env));
+
+    let status = cmd.status().with_context(|| {
+        format!(
+            "Failed to run interactive command {} in {}",
+            command_str,
+            worktree.path.display()
+        )
+    })?;
+
+    if !status.success() {
+        bail!("Interactive command exited with status: {}", status);
+    }
+    Ok(())
+}

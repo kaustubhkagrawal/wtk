@@ -78,6 +78,9 @@ pub struct ConfigBundle {
     pub mcp_servers: BTreeMap<String, McpServerConfig>,
     pub hook_trust: HookTrust,
     pub worktrees: Vec<WorktreeConfig>,
+    pub editor: Option<String>,
+    pub ai: Option<String>,
+    pub trunk: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -192,6 +195,8 @@ struct RawConfig {
     run: Option<Vec<String>>,
     commands: BTreeMap<String, Vec<String>>,
     worktrees: Vec<RawWorktree>,
+    editor: Option<String>,
+    ai: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
@@ -307,6 +312,8 @@ impl RawConfig {
             run: overlay.run.or(self.run),
             commands: merged_commands,
             worktrees: merged_worktrees,
+            editor: overlay.editor.or(self.editor),
+            ai: overlay.ai.or(self.ai),
         }
     }
 }
@@ -842,6 +849,9 @@ fn build_bundle(
             fingerprint: committed_hook_fingerprint,
         },
         worktrees,
+        editor: raw.editor,
+        ai: raw.ai,
+        trunk,
     })
 }
 
