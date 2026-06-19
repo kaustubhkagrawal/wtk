@@ -67,15 +67,6 @@ You can install `wtk` directly from GitHub using Cargo:
 cargo install --git https://github.com/kaustubhkagrawal/wtk.git
 ```
 
-## Why Rust
-
-You asked for a real TUI direction closer to `ratatui + crossterm`, so this scaffold uses:
-
-- `clap` for the CLI
-- `ratatui` + `crossterm` for terminal UI
-- repo-local TOML config in `.wtk/config.toml`
-
-If you meant `OpenTUI` earlier, that is a lower-level terminal app framework. `ratatui` is the more established Rust choice for this use case.
 
 ## Config
 
