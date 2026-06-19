@@ -2,45 +2,63 @@
 
 `wtk` (Worktree Kit) is a repo-scoped git worktree proxy and manager. From inside a configured git repo, you target a worktree by name and everything after that runs inside the matching worktree.
 
+## Typical Workflow
+
+Here is the standard lifecycle of using `wtk` in a repository:
+
+### 1. Initialize
+Initialize `wtk` in your repository to create a default configuration:
 ```bash
-wtk alpha codex
-wtk beta pnpm dev
+wtk init
+```
+
+### 2. Add Worktrees
+Add the worktrees you want to manage. They can track specific branches or copy structures from existing worktrees:
+```bash
+# Add a worktree named 'alpha' tracking its default branch
+wtk add alpha
+
+# Add a worktree 'delta' copying untracked files/configs from 'alpha' and bringing it up
+wtk add delta --copy-from alpha --up
+```
+
+### 3. Build & Setup (Bring Up)
+Prepare a worktree's environment (e.g. running install scripts, copying configuration/environment files):
+```bash
+# Set up a worktree (e.g., run setup scripts like pnpm install)
+wtk alpha up --setup
+
+# Copy files defined in the config (like .env files) and run setup
+wtk alpha up --copy --setup
+```
+
+### 4. Run Proxied Commands
+Run any command inside the context of a target worktree. `wtk` handles routing the commands to the correct path:
+```bash
+# Run a quick check
 wtk alpha git status
+
+# Start a development server or long-running task
+wtk alpha pnpm dev
+
+# Run complex shell expressions with pipes and redirection
 wtk alpha shell "pnpm test | tee test.log"
 ```
 
-That is the primary model. Management commands sit next to it:
-
+### 5. Inspect and Reconcile
+Check the status of your worktrees and sync any drift with git:
 ```bash
-wtk alpha up --setup
-wtk alpha up --copy --setup
-wtk alpha copy
-wtk alpha copy -- .env config/*.json
-wtk alpha rm
-wtk alpha rm --delete-branch
-wtk alpha setup
-wtk alpha run
-wtk alpha task test
-wtk alpha shell "printf ready > ready.txt"
-wtk add gamma
-wtk add delta --copy-from alpha --up
-wtk add local-dev --local
-wtk add epsilon --branch feature/epsilon --from develop --path custom/epsilon
-wtk exec alpha --repo /path/to/repo -- git status
-wtk exec alpha --repo /path/to/repo --shell "pnpm dev > dev.log 2>&1"
-wtk path alpha --repo /path/to/repo
-wtk prune --repo /path/to/repo
-wtk reconcile --repo /path/to/repo
-wtk rename alpha gamma
-wtk drop gamma --rm --delete-branch
+# List all managed worktrees and their state
 wtk list
-wtk list --porcelain
+
+# Check for unmanaged local worktrees or missing references
+wtk reconcile
+
+# Run the interactive Terminal UI (TUI) to visualize and manage worktrees
 wtk ui
-wtk doctor
-wtk trust --yes
-wtk untrust
-wtk mcp print codex
 ```
+
+---
 ## Installation
 
 You can install `wtk` directly from GitHub using Cargo:
