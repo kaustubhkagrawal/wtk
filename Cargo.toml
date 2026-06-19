@@ -2,7 +2,7 @@
 name = "wtk"
 version = "0.1.0"
 edition = "2024"
-description = "A repo-scoped git worktree proxy and manager."
+description = "Worktree Kit (wtk): A repo-scoped git worktree proxy and manager."
 license = "MIT"
 repository = "https://github.com/kaustubhkagrawal/wtk"
 

@@ -1,6 +1,6 @@
-# wtk
+# Worktree Kit (wtk)
 
-`wtk` is a repo-scoped worktree proxy. From inside a configured git repo, you target a worktree by name and everything after that runs inside the matching worktree.
+`wtk` (Worktree Kit) is a repo-scoped git worktree proxy and manager. From inside a configured git repo, you target a worktree by name and everything after that runs inside the matching worktree.
 
 ```bash
 wtk alpha codex
