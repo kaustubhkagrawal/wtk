@@ -5,7 +5,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap_complete::{Shell, generate};
 
 use crate::config::{
     AddWorktreeOptions, CONFIG_DIR_NAME, ConfigBundle, HookEvent, HookTrustState, WorktreeConfig,
@@ -52,6 +53,8 @@ Usage:
   wtk untrust [--repo <path>]
   wtk clean [--repo <path>] [--merged] [--dry-run]
   wtk mcp print <client> [--repo <path>]
+  wtk completion <shell>
+  wtk shell-init <shell>
 
 Selectors:
   alpha
@@ -92,14 +95,34 @@ enum ManagementCommand {
     Untrust(RepoArgs),
     Mcp(McpArgs),
     Clean(CleanArgs),
+    /// Generate shell completion scripts
+    Completion(CompletionArgs),
+    /// Generate shell integration (wtk-cd function)
+    ShellInit(ShellInitArgs),
+}
+
+#[derive(Args, Debug)]
+struct CompletionArgs {
+    /// Shell to generate completions for (bash, zsh, fish)
+    shell: Shell,
+}
+
+#[derive(Args, Debug)]
+struct ShellInitArgs {
+    /// Shell to generate integration for (bash, zsh, fish)
+    shell: Shell,
 }
 
 #[derive(Args, Debug)]
 struct CleanArgs {
     #[arg(long)]
     repo: Option<PathBuf>,
+    /// Remove worktrees whose branches are merged into trunk (local check)
     #[arg(long)]
     merged: bool,
+    /// Remove worktrees whose PRs/MRs are closed or merged on the remote forge
+    #[arg(long)]
+    closed: bool,
     #[arg(long)]
     dry_run: bool,
 }
@@ -347,6 +370,8 @@ pub fn run() -> Result<()> {
         Some(ManagementCommand::Untrust(args)) => handle_untrust(args),
         Some(ManagementCommand::Mcp(args)) => handle_mcp(args),
         Some(ManagementCommand::Clean(args)) => handle_clean(args),
+        Some(ManagementCommand::Completion(args)) => handle_completion(args),
+        Some(ManagementCommand::ShellInit(args)) => handle_shell_init(args),
         None => {
             println!("{HELP_TEXT}");
             Ok(())
@@ -376,6 +401,8 @@ fn try_parse_proxy_request(args: &[String]) -> Result<Option<ProxyRequest>> {
         "untrust",
         "mcp",
         "clean",
+        "completion",
+        "shell-init",
         "help",
         "--help",
         "-h",
@@ -750,20 +777,66 @@ fn handle_clean(args: CleanArgs) -> Result<()> {
     let context = load_repo_context(Some(&repo_root))?;
     let trunk = &context.bundle.trunk;
 
+    if !args.merged && !args.closed {
+        println!(
+            "Please specify a cleanup strategy:\n  \
+             --merged   Remove worktrees whose branches are merged into '{}'\n  \
+             --closed   Remove worktrees whose PRs/MRs are closed or merged on the remote",
+            trunk
+        );
+        return Ok(());
+    }
+
+    // Detect forge once if --closed is requested
+    let forge = if args.closed {
+        Some(crate::forge::detect_forge(&repo_root)?)
+    } else {
+        None
+    };
+
     let mut cleaned_any = false;
     for worktree in &context.bundle.worktrees {
-        let is_merged = crate::git::is_branch_merged(&repo_root, &worktree.branch, trunk)?;
-        if args.merged && is_merged {
+        let mut reason: Option<String> = None;
+
+        // Check local merge status
+        if args.merged {
+            let is_merged = crate::git::is_branch_merged(&repo_root, &worktree.branch, trunk)?;
+            if is_merged {
+                reason = Some(format!("branch '{}' is merged into '{}'", worktree.branch, trunk));
+            }
+        }
+
+        // Check remote PR/MR status
+        if reason.is_none() && args.closed {
+            if let Some(forge) = forge {
+                match crate::forge::query_pr_status(&repo_root, forge, &worktree.branch)? {
+                    Some(pr) if pr.state == crate::forge::PrState::Merged => {
+                        let kind = match forge {
+                            crate::forge::Forge::GitHub => "PR",
+                            crate::forge::Forge::GitLab => "MR",
+                        };
+                        reason = Some(format!("{} #{} {}", kind, pr.number, pr.state));
+                    }
+                    Some(pr) if pr.state == crate::forge::PrState::Closed => {
+                        let kind = match forge {
+                            crate::forge::Forge::GitHub => "PR",
+                            crate::forge::Forge::GitLab => "MR",
+                        };
+                        reason = Some(format!("{} #{} {}", kind, pr.number, pr.state));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if let Some(reason) = &reason {
             if args.dry_run {
                 println!(
-                    "[dry-run] Would clean worktree '{}' (branch '{}' is merged into '{}')",
-                    worktree.name, worktree.branch, trunk
+                    "[dry-run] Would clean worktree '{}' ({})",
+                    worktree.name, reason
                 );
             } else {
-                println!(
-                    "Cleaning worktree '{}' (branch '{}' is merged into '{}')...",
-                    worktree.name, worktree.branch, trunk
-                );
+                println!("Cleaning worktree '{}' ({})...", worktree.name, reason);
                 run_remove_action(
                     &context.bundle,
                     std::slice::from_ref(worktree),
@@ -777,14 +850,212 @@ fn handle_clean(args: CleanArgs) -> Result<()> {
         }
     }
 
-    if !args.merged {
-        println!("Please run with --merged to clean worktrees whose branches are merged into '{}'.", trunk);
-    } else if !cleaned_any && !args.dry_run {
-        println!("No merged worktrees found to clean.");
+    if !cleaned_any && !args.dry_run {
+        println!("No worktrees found to clean.");
     }
 
     Ok(())
 }
+
+fn handle_completion(args: CompletionArgs) -> Result<()> {
+    let mut cmd = Cli::command();
+    generate(args.shell, &mut cmd, "wtk", &mut io::stdout());
+    Ok(())
+}
+
+fn handle_shell_init(args: ShellInitArgs) -> Result<()> {
+    let script = match args.shell {
+        Shell::Bash => SHELL_INIT_BASH,
+        Shell::Zsh => SHELL_INIT_ZSH,
+        Shell::Fish => SHELL_INIT_FISH,
+        _ => bail!("Unsupported shell. Supported: bash, zsh, fish."),
+    };
+    print!("{script}");
+    Ok(())
+}
+
+const SHELL_INIT_BASH: &str = r#"# wtk shell integration — add to ~/.bashrc:
+#   eval "$(wtk shell-init bash)"
+
+wtk-cd() {
+    local selector="$1"
+    local target
+
+    if [ -n "$selector" ]; then
+        target="$(wtk path "$selector" 2>/dev/null)"
+        if [ -z "$target" ]; then
+            echo "wtk-cd: unknown worktree '$selector'" >&2
+            return 1
+        fi
+        cd "$target" || return 1
+        return 0
+    fi
+
+    # Interactive picker
+    local names
+    names="$(wtk list --porcelain 2>/dev/null | awk '/^worktree /{print $2}')"
+    if [ -z "$names" ]; then
+        echo "wtk-cd: no worktrees configured" >&2
+        return 1
+    fi
+
+    if command -v fzf >/dev/null 2>&1; then
+        selector="$(echo "$names" | fzf \
+            --prompt="wtk cd> " \
+            --preview='wtk path {} 2>/dev/null && echo && wtk {} 2>/dev/null' \
+            --preview-window=right:50%:wrap \
+            --header='ctrl-e:editor | ctrl-a:ai | ctrl-y:copy path' \
+            --bind='ctrl-e:execute-silent(wtk {} editor)+abort' \
+            --bind='ctrl-a:execute-silent(wtk {} ai)+abort' \
+            --bind='ctrl-y:execute-silent(wtk path {} | tr -d "\n" | ${CLIPBOARD_COPY:-xclip -selection clipboard})+abort')"
+        if [ -z "$selector" ]; then
+            return 0
+        fi
+    else
+        # Fallback: numbered menu
+        local IFS=$'\n'
+        local items=($names)
+        unset IFS
+        local i
+        for i in "${!items[@]}"; do
+            printf "  %d) %s\n" $((i + 1)) "${items[$i]}" >&2
+        done
+        printf "Select worktree [1-%d]: " "${#items[@]}" >&2
+        local choice
+        read -r choice
+        if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#items[@]}" ]; then
+            echo "wtk-cd: invalid selection" >&2
+            return 1
+        fi
+        selector="${items[$((choice - 1))]}"
+    fi
+
+    target="$(wtk path "$selector" 2>/dev/null)"
+    if [ -n "$target" ]; then
+        cd "$target" || return 1
+    fi
+}
+"#;
+
+const SHELL_INIT_ZSH: &str = r#"# wtk shell integration — add to ~/.zshrc:
+#   eval "$(wtk shell-init zsh)"
+
+wtk-cd() {
+    local selector="$1"
+    local target
+
+    if [[ -n "$selector" ]]; then
+        target="$(wtk path "$selector" 2>/dev/null)"
+        if [[ -z "$target" ]]; then
+            echo "wtk-cd: unknown worktree '$selector'" >&2
+            return 1
+        fi
+        cd "$target" || return 1
+        return 0
+    fi
+
+    # Interactive picker
+    local names
+    names="$(wtk list --porcelain 2>/dev/null | awk '/^worktree /{print $2}')"
+    if [[ -z "$names" ]]; then
+        echo "wtk-cd: no worktrees configured" >&2
+        return 1
+    fi
+
+    if (( $+commands[fzf] )); then
+        selector="$(echo "$names" | fzf \
+            --prompt="wtk cd> " \
+            --preview='wtk path {} 2>/dev/null && echo && wtk {} 2>/dev/null' \
+            --preview-window=right:50%:wrap \
+            --header='ctrl-e:editor | ctrl-a:ai | ctrl-y:copy path' \
+            --bind='ctrl-e:execute-silent(wtk {} editor)+abort' \
+            --bind='ctrl-a:execute-silent(wtk {} ai)+abort' \
+            --bind='ctrl-y:execute-silent(wtk path {} | tr -d "\n" | ${CLIPBOARD_COPY:-xclip -selection clipboard})+abort')"
+        if [[ -z "$selector" ]]; then
+            return 0
+        fi
+    else
+        # Fallback: numbered menu
+        local items=("${(@f)names}")
+        local i
+        for i in {1..${#items[@]}}; do
+            printf "  %d) %s\n" "$i" "${items[$i]}" >&2
+        done
+        printf "Select worktree [1-%d]: " "${#items[@]}" >&2
+        local choice
+        read -r choice
+        if ! [[ "$choice" =~ ^[0-9]+$ ]] || (( choice < 1 || choice > ${#items[@]} )); then
+            echo "wtk-cd: invalid selection" >&2
+            return 1
+        fi
+        selector="${items[$choice]}"
+    fi
+
+    target="$(wtk path "$selector" 2>/dev/null)"
+    if [[ -n "$target" ]]; then
+        cd "$target" || return 1
+    fi
+}
+"#;
+
+const SHELL_INIT_FISH: &str = r#"# wtk shell integration — add to ~/.config/fish/config.fish:
+#   wtk shell-init fish | source
+
+function wtk-cd
+    set -l selector $argv[1]
+    set -l target
+
+    if test -n "$selector"
+        set target (wtk path "$selector" 2>/dev/null)
+        if test -z "$target"
+            echo "wtk-cd: unknown worktree '$selector'" >&2
+            return 1
+        end
+        cd "$target"; or return 1
+        return 0
+    end
+
+    # Interactive picker
+    set -l names (wtk list --porcelain 2>/dev/null | awk '/^worktree /{print $2}')
+    if test (count $names) -eq 0
+        echo "wtk-cd: no worktrees configured" >&2
+        return 1
+    end
+
+    if command -q fzf
+        set selector (printf '%s\n' $names | fzf \
+            --prompt="wtk cd> " \
+            --preview='wtk path {} 2>/dev/null && echo && wtk {} 2>/dev/null' \
+            --preview-window=right:50%:wrap \
+            --header='ctrl-e:editor | ctrl-a:ai | ctrl-y:copy path' \
+            --bind='ctrl-e:execute-silent(wtk {} editor)+abort' \
+            --bind='ctrl-a:execute-silent(wtk {} ai)+abort' \
+            --bind='ctrl-y:execute-silent(wtk path {} | tr -d "\n" | xclip -selection clipboard)+abort')
+        if test -z "$selector"
+            return 0
+        end
+    else
+        # Fallback: numbered menu
+        set -l i 1
+        for name in $names
+            printf "  %d) %s\n" $i $name >&2
+            set i (math $i + 1)
+        end
+        printf "Select worktree [1-%d]: " (count $names) >&2
+        read -l choice
+        if not string match -qr '^[0-9]+$' -- "$choice"; or test "$choice" -lt 1; or test "$choice" -gt (count $names)
+            echo "wtk-cd: invalid selection" >&2
+            return 1
+        end
+        set selector $names[$choice]
+    end
+
+    set target (wtk path "$selector" 2>/dev/null)
+    if test -n "$target"
+        cd "$target"; or return 1
+    end
+end
+"#;
 
 fn handle_reconcile(args: ReconcileArgs) -> Result<()> {
     let context = load_repo_context(args.repo.as_deref())?;

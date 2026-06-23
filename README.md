@@ -76,6 +76,40 @@ You can install `wtk` directly from GitHub using Cargo:
 cargo install --git https://github.com/kaustubhkagrawal/wtk.git
 ```
 
+## Shell Completions
+
+Generate tab-completion scripts for your shell:
+
+```bash
+# Bash (add to ~/.bashrc)
+eval "$(wtk completion bash)"
+
+# Zsh (add to ~/.zshrc)
+eval "$(wtk completion zsh)"
+
+# Fish (add to ~/.config/fish/config.fish)
+wtk completion fish | source
+```
+
+A `wtk-cd` helper function is also available for quick directory switching into worktrees:
+
+```bash
+# Bash/Zsh
+eval "$(wtk shell-init bash)"   # or zsh
+
+# Fish
+wtk shell-init fish | source
+```
+
+Then use `wtk-cd alpha` to cd into a worktree directory, or just `wtk-cd` with no argument to launch an interactive picker (uses [fzf](https://github.com/junegunn/fzf) when available, otherwise a numbered menu).
+
+**fzf keybindings:**
+- `ctrl-e` — open the selected worktree in your editor
+- `ctrl-a` — launch your AI tool in the selected worktree
+- `ctrl-y` — copy the worktree path to clipboard
+
+The non-interactive fallback `cd "$(wtk path alpha)"` still works everywhere.
+
 
 ## Config
 

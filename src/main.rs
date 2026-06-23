@@ -1,6 +1,7 @@
 mod app;
 mod config;
 mod copy;
+mod forge;
 mod git;
 mod runner;
 mod template;
