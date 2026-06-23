@@ -101,7 +101,14 @@ eval "$(wtk shell-init bash)"   # or zsh
 wtk shell-init fish | source
 ```
 
-Then use `wtk-cd alpha` to cd into a worktree directory.
+Then use `wtk-cd alpha` to cd into a worktree directory, or just `wtk-cd` with no argument to launch an interactive picker (uses [fzf](https://github.com/junegunn/fzf) when available, otherwise a numbered menu).
+
+**fzf keybindings:**
+- `ctrl-e` — open the selected worktree in your editor
+- `ctrl-a` — launch your AI tool in the selected worktree
+- `ctrl-y` — copy the worktree path to clipboard
+
+The non-interactive fallback `cd "$(wtk path alpha)"` still works everywhere.
 
 
 ## Config
