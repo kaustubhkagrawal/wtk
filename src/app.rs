@@ -54,6 +54,7 @@ Usage:
   wtk clean [--repo <path>] [--merged] [--dry-run]
   wtk mcp print <client> [--repo <path>]
   wtk completion <shell>
+  wtk shell-init <shell>
 
 Selectors:
   alpha
@@ -864,37 +865,197 @@ fn handle_completion(args: CompletionArgs) -> Result<()> {
 
 fn handle_shell_init(args: ShellInitArgs) -> Result<()> {
     let script = match args.shell {
-        Shell::Bash => r#"
-wtk-cd() {
-    local dir
-    dir="$(wtk path "$1" 2>/dev/null)" || { echo "wtk-cd: worktree '$1' not found" >&2; return 1; }
-    cd "$dir" || return 1
-}
-"#,
-        Shell::Zsh => r#"
-wtk-cd() {
-    local dir
-    dir="$(wtk path "$1" 2>/dev/null)" || { echo "wtk-cd: worktree '$1' not found" >&2; return 1; }
-    cd "$dir" || return 1
-}
-"#,
-        Shell::Fish => r#"
-function wtk-cd
-    set -l dir (wtk path $argv[1] 2>/dev/null)
-    or begin
-        echo "wtk-cd: worktree '$argv[1]' not found" >&2
-        return 1
-    end
-    cd $dir
-end
-"#,
-        _ => {
-            bail!("Unsupported shell for shell-init. Supported: bash, zsh, fish");
-        }
+        Shell::Bash => SHELL_INIT_BASH,
+        Shell::Zsh => SHELL_INIT_ZSH,
+        Shell::Fish => SHELL_INIT_FISH,
+        _ => bail!("Unsupported shell. Supported: bash, zsh, fish."),
     };
-    print!("{}", script.trim_start_matches('\n'));
+    print!("{script}");
     Ok(())
 }
+
+const SHELL_INIT_BASH: &str = r#"# wtk shell integration — add to ~/.bashrc:
+#   eval "$(wtk shell-init bash)"
+
+wtk-cd() {
+    local selector="$1"
+    local target
+
+    if [ -n "$selector" ]; then
+        target="$(wtk path "$selector" 2>/dev/null)"
+        if [ -z "$target" ]; then
+            echo "wtk-cd: unknown worktree '$selector'" >&2
+            return 1
+        fi
+        cd "$target" || return 1
+        return 0
+    fi
+
+    # Interactive picker
+    local names
+    names="$(wtk list --porcelain 2>/dev/null | awk '/^worktree /{print $2}')"
+    if [ -z "$names" ]; then
+        echo "wtk-cd: no worktrees configured" >&2
+        return 1
+    fi
+
+    if command -v fzf >/dev/null 2>&1; then
+        selector="$(echo "$names" | fzf \
+            --prompt="wtk cd> " \
+            --preview='wtk path {} 2>/dev/null && echo && wtk {} 2>/dev/null' \
+            --preview-window=right:50%:wrap \
+            --header='ctrl-e:editor | ctrl-a:ai | ctrl-y:copy path' \
+            --bind='ctrl-e:execute-silent(wtk {} editor)+abort' \
+            --bind='ctrl-a:execute-silent(wtk {} ai)+abort' \
+            --bind='ctrl-y:execute-silent(wtk path {} | tr -d "\n" | ${CLIPBOARD_COPY:-xclip -selection clipboard})+abort')"
+        if [ -z "$selector" ]; then
+            return 0
+        fi
+    else
+        # Fallback: numbered menu
+        local IFS=$'\n'
+        local items=($names)
+        unset IFS
+        local i
+        for i in "${!items[@]}"; do
+            printf "  %d) %s\n" $((i + 1)) "${items[$i]}" >&2
+        done
+        printf "Select worktree [1-%d]: " "${#items[@]}" >&2
+        local choice
+        read -r choice
+        if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#items[@]}" ]; then
+            echo "wtk-cd: invalid selection" >&2
+            return 1
+        fi
+        selector="${items[$((choice - 1))]}"
+    fi
+
+    target="$(wtk path "$selector" 2>/dev/null)"
+    if [ -n "$target" ]; then
+        cd "$target" || return 1
+    fi
+}
+"#;
+
+const SHELL_INIT_ZSH: &str = r#"# wtk shell integration — add to ~/.zshrc:
+#   eval "$(wtk shell-init zsh)"
+
+wtk-cd() {
+    local selector="$1"
+    local target
+
+    if [[ -n "$selector" ]]; then
+        target="$(wtk path "$selector" 2>/dev/null)"
+        if [[ -z "$target" ]]; then
+            echo "wtk-cd: unknown worktree '$selector'" >&2
+            return 1
+        fi
+        cd "$target" || return 1
+        return 0
+    fi
+
+    # Interactive picker
+    local names
+    names="$(wtk list --porcelain 2>/dev/null | awk '/^worktree /{print $2}')"
+    if [[ -z "$names" ]]; then
+        echo "wtk-cd: no worktrees configured" >&2
+        return 1
+    fi
+
+    if (( $+commands[fzf] )); then
+        selector="$(echo "$names" | fzf \
+            --prompt="wtk cd> " \
+            --preview='wtk path {} 2>/dev/null && echo && wtk {} 2>/dev/null' \
+            --preview-window=right:50%:wrap \
+            --header='ctrl-e:editor | ctrl-a:ai | ctrl-y:copy path' \
+            --bind='ctrl-e:execute-silent(wtk {} editor)+abort' \
+            --bind='ctrl-a:execute-silent(wtk {} ai)+abort' \
+            --bind='ctrl-y:execute-silent(wtk path {} | tr -d "\n" | ${CLIPBOARD_COPY:-xclip -selection clipboard})+abort')"
+        if [[ -z "$selector" ]]; then
+            return 0
+        fi
+    else
+        # Fallback: numbered menu
+        local items=("${(@f)names}")
+        local i
+        for i in {1..${#items[@]}}; do
+            printf "  %d) %s\n" "$i" "${items[$i]}" >&2
+        done
+        printf "Select worktree [1-%d]: " "${#items[@]}" >&2
+        local choice
+        read -r choice
+        if ! [[ "$choice" =~ ^[0-9]+$ ]] || (( choice < 1 || choice > ${#items[@]} )); then
+            echo "wtk-cd: invalid selection" >&2
+            return 1
+        fi
+        selector="${items[$choice]}"
+    fi
+
+    target="$(wtk path "$selector" 2>/dev/null)"
+    if [[ -n "$target" ]]; then
+        cd "$target" || return 1
+    fi
+}
+"#;
+
+const SHELL_INIT_FISH: &str = r#"# wtk shell integration — add to ~/.config/fish/config.fish:
+#   wtk shell-init fish | source
+
+function wtk-cd
+    set -l selector $argv[1]
+    set -l target
+
+    if test -n "$selector"
+        set target (wtk path "$selector" 2>/dev/null)
+        if test -z "$target"
+            echo "wtk-cd: unknown worktree '$selector'" >&2
+            return 1
+        end
+        cd "$target"; or return 1
+        return 0
+    end
+
+    # Interactive picker
+    set -l names (wtk list --porcelain 2>/dev/null | awk '/^worktree /{print $2}')
+    if test (count $names) -eq 0
+        echo "wtk-cd: no worktrees configured" >&2
+        return 1
+    end
+
+    if command -q fzf
+        set selector (printf '%s\n' $names | fzf \
+            --prompt="wtk cd> " \
+            --preview='wtk path {} 2>/dev/null && echo && wtk {} 2>/dev/null' \
+            --preview-window=right:50%:wrap \
+            --header='ctrl-e:editor | ctrl-a:ai | ctrl-y:copy path' \
+            --bind='ctrl-e:execute-silent(wtk {} editor)+abort' \
+            --bind='ctrl-a:execute-silent(wtk {} ai)+abort' \
+            --bind='ctrl-y:execute-silent(wtk path {} | tr -d "\n" | xclip -selection clipboard)+abort')
+        if test -z "$selector"
+            return 0
+        end
+    else
+        # Fallback: numbered menu
+        set -l i 1
+        for name in $names
+            printf "  %d) %s\n" $i $name >&2
+            set i (math $i + 1)
+        end
+        printf "Select worktree [1-%d]: " (count $names) >&2
+        read -l choice
+        if not string match -qr '^[0-9]+$' -- "$choice"; or test "$choice" -lt 1; or test "$choice" -gt (count $names)
+            echo "wtk-cd: invalid selection" >&2
+            return 1
+        end
+        set selector $names[$choice]
+    end
+
+    set target (wtk path "$selector" 2>/dev/null)
+    if test -n "$target"
+        cd "$target"; or return 1
+    end
+end
+"#;
 
 fn handle_reconcile(args: ReconcileArgs) -> Result<()> {
     let context = load_repo_context(args.repo.as_deref())?;
